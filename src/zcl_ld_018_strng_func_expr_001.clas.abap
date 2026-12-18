@@ -1,4 +1,4 @@
-CLASS zcl_ld_017_strng_func_expr_001 DEFINITION
+CLASS zcl_ld_018_strng_func_expr_001 DEFINITION
   PUBLIC
   FINAL
   CREATE PUBLIC .
@@ -12,7 +12,7 @@ ENDCLASS.
 
 
 
-CLASS zcl_ld_017_strng_func_expr_001 IMPLEMENTATION.
+CLASS zcl_ld_018_strng_func_expr_001 IMPLEMENTATION.
   METHOD if_oo_adt_classrun~main.
 
 * Local Variables

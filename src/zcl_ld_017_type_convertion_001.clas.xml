@@ -3,9 +3,9 @@
  <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
   <asx:values>
    <VSEOCLASS>
-    <CLSNAME>ZCL_LD_017_STRNG_FUNC_EXPR_001</CLSNAME>
+    <CLSNAME>ZCL_LD_017_TYPE_CONVERTION_001</CLSNAME>
     <LANGU>E</LANGU>
-    <DESCRIPT>prova</DESCRIPT>
+    <DESCRIPT>Certificazione Conversione Tipi</DESCRIPT>
     <STATE>1</STATE>
     <CLSCCINCL>X</CLSCCINCL>
     <FIXPT>X</FIXPT>
