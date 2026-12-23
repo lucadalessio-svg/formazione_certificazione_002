@@ -22,6 +22,7 @@ CLASS lcl_passenger_flight DEFINITION .
         airport_to_id   TYPE /dmo/airport_to_id,
         departure_time  TYPE /dmo/flight_departure_time,
         arrival_time    TYPE /dmo/flight_departure_time,
+        duration        TYPE i,
       END OF st_connection_details.
 
     TYPES
@@ -83,6 +84,7 @@ CLASS lcl_passenger_flight DEFINITION .
         airport_to_id   TYPE /dmo/airport_to_id,
         departure_time  TYPE /dmo/flight_departure_time,
         arrival_time    TYPE /dmo/flight_departure_time,
+        duration        TYPE i,
       END OF st_connections_buffer.
 
     CLASS-DATA connections_buffer TYPE TABLE OF st_connections_buffer.
@@ -92,11 +94,40 @@ ENDCLASS.
 CLASS lcl_passenger_flight IMPLEMENTATION.
 
   METHOD class_constructor.
+
+    SELECT FROM /lrn/airport
+    FIELDS airport_id, timzone
+    INTO TABLE @DATA(airports).
+
+
     SELECT
       FROM /lrn/connection
+
     FIELDS carrier_id, connection_id,
            airport_from_id, airport_to_id, departure_time, arrival_time
       INTO TABLE @connections_buffer.
+
+    DATA(today) =  cl_abap_context_info=>get_system_date(  ).
+
+    LOOP AT connections_buffer ASSIGNING FIELD-SYMBOL(<connection_buffer>).
+
+
+      CONVERT DATE today
+      TIME <connection_buffer>-departure_time
+      TIME ZONE airports[ airport_id = <connection_buffer>-airport_from_id ]-timzone
+      INTO UTCLONG DATA(departure_UTCL_Date) .
+
+      CONVERT DATE today
+      TIME <connection_buffer>-arrival_time
+      TIME ZONE airports[ airport_id = <connection_buffer>-airport_to_id ]-timzone
+      INTO UTCLONG DATA(arrival_UTCL_Date) .
+
+      <connection_buffer>-duration = utclong_diff( high = arrival_utcl_Date low = departure_utcl_date ) / 60.
+
+
+    ENDLOOP.
+
+
   ENDMETHOD.
 
   METHOD get_flights_by_carrier.
@@ -187,13 +218,13 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
   METHOD get_description.
 
     APPEND |Flight { carrier_id } { connection_id } on { flight_date DATE = USER } | &&
-           |from { connection_details-airport_from_id } to { connection_details-airport_to_id } |
-           TO r_result.
+           |from { connection_details-airport_from_id } to { connection_details-airport_to_id } | TO r_result.
     APPEND |Planetype:      { planetype  } | TO r_result.
     APPEND |Maximum Seats:  { seats_max  } | TO r_result.
     APPEND |Occupied Seats: { seats_occ } | TO r_result.
     APPEND |Free Seats:     { seats_free } | TO r_result.
     APPEND |Ticket Price:   { price CURRENCY = currency } { currency } | TO r_result.
+    APPEND |Duration:       { connection_details-duration } | TO r_result.
 
   ENDMETHOD.
 
@@ -441,10 +472,10 @@ CLASS lcl_carrier IMPLEMENTATION.
 
   METHOD get_output.
 
-    APPEND |Carrier Name:       { me->name } | TO r_result.
-    APPEND |Passenger Flights:  { lines( passenger_flights ) } | TO r_result.
-    APPEND |Average free seats: { get_average_free_seats(  ) } | TO r_result.
-    APPEND |Cargo Flights:      { lines( cargo_flights     ) } | TO r_result.
+    APPEND |{ 'Carrier Name:'(001) }       { me->name } | TO r_result.
+    APPEND |{ 'Passenger Flights:'(002) }  { lines( passenger_flights ) } | TO r_result.
+    APPEND |{ 'Average free seats:'(003) } { get_average_free_seats(  ) } | TO r_result.
+    APPEND |{ 'Cargo Flights:'(004) }      { lines( cargo_flights     ) } | TO r_result.
 
   ENDMETHOD.
 
