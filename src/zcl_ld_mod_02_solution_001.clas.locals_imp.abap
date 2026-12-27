@@ -68,6 +68,7 @@ CLASS lcl_passenger_flight DEFINITION .
              plane_type_id  TYPE /lrn/passflight-plane_type_id,
              seats_max      TYPE /lrn/passflight-seats_max,
              seats_occupied TYPE /lrn/passflight-seats_occupied,
+             seats_free     TYPE i,
              price          TYPE /lrn/passflight-price,
              currency_code  TYPE /lrn/passflight-currency_code,
            END OF st_flights_buffer.
@@ -84,6 +85,8 @@ CLASS lcl_passenger_flight DEFINITION .
         airport_to_id   TYPE /dmo/airport_to_id,
         departure_time  TYPE /dmo/flight_departure_time,
         arrival_time    TYPE /dmo/flight_departure_time,
+        timezone_from   TYPE timezone,
+        timezone_to     TYPE timezone,
         duration        TYPE i,
       END OF st_connections_buffer.
 
@@ -95,16 +98,20 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
 
   METHOD class_constructor.
 
-    SELECT FROM /lrn/airport
-    FIELDS airport_id, timzone
-    INTO TABLE @DATA(airports).
+*    SELECT FROM /lrn/airport
+*    FIELDS airport_id, timzone
+*    INTO TABLE @DATA(airports).
 
 
     SELECT
-      FROM /lrn/connection
-
+      FROM ( ( /lrn/connection AS c
+      LEFT OUTER JOIN /lrn/airport AS f
+      ON c~airport_from_id = f~airport_id )
+      LEFT OUTER JOIN /lrn/airport AS t
+      ON c~airport_to_id = t~airport_id )
     FIELDS carrier_id, connection_id,
-           airport_from_id, airport_to_id, departure_time, arrival_time
+           airport_from_id, airport_to_id, departure_time, arrival_time,
+           f~timzone, t~timzone
       INTO TABLE @connections_buffer.
 
     DATA(today) =  cl_abap_context_info=>get_system_date(  ).
@@ -114,12 +121,14 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
 
       CONVERT DATE today
       TIME <connection_buffer>-departure_time
-      TIME ZONE airports[ airport_id = <connection_buffer>-airport_from_id ]-timzone
+*      TIME ZONE airports[ airport_id = <connection_buffer>-airport_from_id ]-timzone
+      TIME ZONE <connection_buffer>-timezone_from
       INTO UTCLONG DATA(departure_UTCL_Date) .
 
       CONVERT DATE today
       TIME <connection_buffer>-arrival_time
-      TIME ZONE airports[ airport_id = <connection_buffer>-airport_to_id ]-timzone
+*      TIME ZONE airports[ airport_id = <connection_buffer>-airport_to_id ]-timzone
+      TIME ZONE <connection_buffer>-timezone_to
       INTO UTCLONG DATA(arrival_UTCL_Date) .
 
       <connection_buffer>-duration = utclong_diff( high = arrival_utcl_Date low = departure_utcl_date ) / 60.
@@ -136,6 +145,7 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
       FROM /lrn/passflight
     FIELDS carrier_id, connection_id, flight_date,
            plane_type_id, seats_max, seats_occupied,
+           CAST( seats_max - seats_occupied AS INT4 ) AS seats_Free,
            price, currency_code
      WHERE carrier_id    = @i_carrier_id
       INTO TABLE @flights_buffer.
@@ -174,7 +184,8 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
       planetype = flight_raw-plane_type_id.
       seats_max = flight_raw-seats_max.
       seats_occ = flight_raw-seats_occupied.
-      seats_free = flight_raw-seats_max - flight_raw-seats_occupied.
+*      seats_free = flight_raw-seats_max - flight_raw-seats_occupied.
+      seats_Free = flight_raw-seats_free.
 
 * convert currencies
       TRY.
@@ -217,14 +228,27 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
 
   METHOD get_description.
 
-    APPEND |Flight { carrier_id } { connection_id } on { flight_date DATE = USER } | &&
-           |from { connection_details-airport_from_id } to { connection_details-airport_to_id } | TO r_result.
+    DATA: txt TYPE string.
+
+*    APPEND |Flight { carrier_id } { connection_id } on { flight_date DATE = USER } | &&
+*           |from { connection_details-airport_from_id } to { connection_details-airport_to_id } | TO r_result.
+
+    txt = 'Flight &carrid& &connid& on &date& from &from& to &to&'(005).
+
+    txt = replace( val = txt sub = '&carrid&' with = carrier_id ).
+    txt = replace( val = txt sub = '&connid&' with = connection_id ).
+    txt = replace( val = txt sub = '&date&'   with = |{ flight_date DATE = USER }| ).
+    txt = replace( val = txt sub = '&from&'   with = connection_details-airport_from_id ).
+    txt = replace( val = txt Sub = '&to&'     with = connection_details-airport_to_id ).
+
+    APPEND txt TO r_result.
+
     APPEND |Planetype:      { planetype  } | TO r_result.
     APPEND |Maximum Seats:  { seats_max  } | TO r_result.
     APPEND |Occupied Seats: { seats_occ } | TO r_result.
     APPEND |Free Seats:     { seats_free } | TO r_result.
     APPEND |Ticket Price:   { price CURRENCY = currency } { currency } | TO r_result.
-    APPEND |Duration:       { connection_details-duration } | TO r_result.
+    APPEND |Duration:       { connection_details-duration } { 'minutes'(012) } | TO r_result.
 
   ENDMETHOD.
 
@@ -450,7 +474,9 @@ CLASS lcl_carrier IMPLEMENTATION.
 
     SELECT SINGLE
       FROM /lrn/carrier
-    FIELDS name, currency_code
+*    FIELDS name,
+    FIELDS concat_with_space( carrier_id, name, 1 ),
+           currency_code
      WHERE carrier_id = @i_carrier_id
      INTO ( @me->name, @me->currency_code ).
 
@@ -458,7 +484,7 @@ CLASS lcl_carrier IMPLEMENTATION.
       RAISE EXCEPTION TYPE cx_abap_invalid_value.
     ENDIF.
 
-    name = carrier_id && ` ` && name.
+*    name = carrier_id && ` ` && name.
 
     passenger_flights =
         lcl_passenger_flight=>get_flights_by_carrier(
