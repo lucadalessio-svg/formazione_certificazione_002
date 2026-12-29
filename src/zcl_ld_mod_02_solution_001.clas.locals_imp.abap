@@ -102,6 +102,7 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
 *    FIELDS airport_id, timzone
 *    INTO TABLE @DATA(airports).
 
+    DATA(l_today) = cl_abap_context_info=>get_system_date(  ).
 
     SELECT
       FROM ( ( /lrn/connection AS c
@@ -111,30 +112,38 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
       ON c~airport_to_id = t~airport_id )
     FIELDS carrier_id, connection_id,
            airport_from_id, airport_to_id, departure_time, arrival_time,
-           f~timzone, t~timzone
+           f~timzone, t~timzone,
+           div( tstmp_seconds_between( tstmp1 = dats_tims_to_tstmp(  date = @l_today,
+                                                                     time = departure_time,
+                                                                     tzone = f~timzone ),
+                                         tstmp2 = dats_tims_to_tstmp( date = @l_today,
+                                                                      time = arrival_time,
+                                                                      tzone = t~timzone ) ), 60 )
+
+
       INTO TABLE @connections_buffer.
 
-    DATA(today) =  cl_abap_context_info=>get_system_date(  ).
-
-    LOOP AT connections_buffer ASSIGNING FIELD-SYMBOL(<connection_buffer>).
-
-
-      CONVERT DATE today
-      TIME <connection_buffer>-departure_time
-*      TIME ZONE airports[ airport_id = <connection_buffer>-airport_from_id ]-timzone
-      TIME ZONE <connection_buffer>-timezone_from
-      INTO UTCLONG DATA(departure_UTCL_Date) .
-
-      CONVERT DATE today
-      TIME <connection_buffer>-arrival_time
-*      TIME ZONE airports[ airport_id = <connection_buffer>-airport_to_id ]-timzone
-      TIME ZONE <connection_buffer>-timezone_to
-      INTO UTCLONG DATA(arrival_UTCL_Date) .
-
-      <connection_buffer>-duration = utclong_diff( high = arrival_utcl_Date low = departure_utcl_date ) / 60.
-
-
-    ENDLOOP.
+*    DATA(today) =  cl_abap_context_info=>get_system_date(  ).
+*
+*    LOOP AT connections_buffer ASSIGNING FIELD-SYMBOL(<connection_buffer>).
+*
+*
+*      CONVERT DATE today
+*      TIME <connection_buffer>-departure_time
+**      TIME ZONE airports[ airport_id = <connection_buffer>-airport_from_id ]-timzone
+*      TIME ZONE <connection_buffer>-timezone_from
+*      INTO UTCLONG DATA(departure_UTCL_Date) .
+*
+*      CONVERT DATE today
+*      TIME <connection_buffer>-arrival_time
+**      TIME ZONE airports[ airport_id = <connection_buffer>-airport_to_id ]-timzone
+*      TIME ZONE <connection_buffer>-timezone_to
+*      INTO UTCLONG DATA(arrival_UTCL_Date) .
+*
+*      <connection_buffer>-duration = utclong_diff( high = arrival_utcl_Date low = departure_utcl_date ) / 60.
+*
+*
+*    ENDLOOP.
 
 
   ENDMETHOD.
@@ -146,8 +155,16 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
     FIELDS carrier_id, connection_id, flight_date,
            plane_type_id, seats_max, seats_occupied,
            CAST( seats_max - seats_occupied AS INT4 ) AS seats_Free,
-           price, currency_code
+*           price, currency_code
+               currency_conversion( amount             = price,
+                                    source_currency    = currency_code,
+                                    target_currency    = @currency,
+                                    exchange_rate_date = flight_date,
+                                    on_error           = @sql_currency_conversion=>c_on_error-set_to_null ) AS price,
+               @currency AS currency_code
+
      WHERE carrier_id    = @i_carrier_id
+      ORDER BY flight_date ASCENDING
       INTO TABLE @flights_buffer.
 
     LOOP AT flights_buffer INTO DATA(flight_buffer).
@@ -167,9 +184,20 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
                                             connection_id = i_connection_id
                                             flight_date   = i_flight_date ].
       CATCH cx_sy_itab_line_not_found.
+
         SELECT SINGLE
           FROM /lrn/passflight
-        FIELDS plane_type_id, seats_max, seats_occupied, price, currency_code
+        FIELDS plane_type_id,
+               seats_max,
+               seats_occupied,
+               seats_max - seats_occupied AS seats_free,
+               currency_conversion( amount             = price,
+                                    source_currency    = currency_code,
+                                    target_currency    = @currency,
+                                    exchange_rate_date = flight_date,
+                                    on_error           = @sql_currency_conversion=>c_on_error-set_to_null ) AS price,
+               @currency AS currency_code
+
          WHERE carrier_id    = @i_carrier_id
            AND connection_id = @i_connection_id
            AND flight_date   = @i_flight_date
@@ -188,19 +216,21 @@ CLASS lcl_passenger_flight IMPLEMENTATION.
       seats_Free = flight_raw-seats_free.
 
 * convert currencies
-      TRY.
-          cl_exchange_rates=>convert_to_local_currency(
-            EXPORTING
-              date              = me->flight_date
-              foreign_amount    = flight_raw-price
-              foreign_currency  = flight_raw-currency_code
-              local_currency    = currency
-            IMPORTING
-              local_amount      = me->price
-          ).
-        CATCH cx_exchange_rates.
-          CLEAR price.
-      ENDTRY.
+*      TRY.
+*          cl_exchange_rates=>convert_to_local_currency(
+*            EXPORTING
+*              date              = me->flight_date
+*              foreign_amount    = flight_raw-price
+*              foreign_currency  = flight_raw-currency_code
+*              local_currency    = currency
+*            IMPORTING
+*              local_amount      = me->price
+*          ).
+*        CATCH cx_exchange_rates.
+*          CLEAR price.
+*      ENDTRY.
+
+      me->price  = flight_raw-price.
 
 * Set connection details
 *      SELECT SINGLE
@@ -343,6 +373,7 @@ CLASS lcl_cargo_flight IMPLEMENTATION.
            plane_type_id, maximum_load, actual_load, load_unit,
            airport_from_id, airport_to_id, departure_time, arrival_time
      WHERE carrier_id    = @i_carrier_id
+     ORDER BY flight_Date ASCENDING
       INTO CORRESPONDING FIELDS OF TABLE @flights_buffer.
 
     LOOP AT flights_buffer INTO DATA(flight).
@@ -558,13 +589,20 @@ CLASS lcl_carrier IMPLEMENTATION.
 
     DATA total TYPE i.
 
-    LOOP AT passenger_flights INTO DATA(flight).
+*    LOOP AT passenger_flights INTO DATA(flight).
+*
+*      total = total + flight->get_free_seats( ).
+*
+*    ENDLOOP.
 
-      total = total + flight->get_free_seats( ).
+*    r_result = total / lines( passenger_flights ).
 
-    ENDLOOP.
+    SELECT FROM /lrn/passflight
+    FIELDS SUM( seats_max - seats_occupied ) AS max,
+           COUNT( * ) AS count
+    INTO @DATA(ls_result).
 
-    r_result = total / lines( passenger_flights ).
+    r_result = ls_result-max / ls_result-count.
 
   ENDMETHOD.
 
